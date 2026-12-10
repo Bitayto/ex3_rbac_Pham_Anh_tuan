@@ -125,7 +125,7 @@ router.patch("/:userId", requirePermission("users:update"), loadUser, async (req
     //4 doi sang email da co
     if (body.email != undefined) {
         if (await User.exists({ email: String(body.email).trim().toLowerCase(), _id: { $ne: req.target._id } }))
-        return fail(res, 409, "EMAIL_ALREADY_EXISTS", "Email đã được sử dụng.");
+            return fail(res, 409, "EMAIL_ALREADY_EXISTS", "Email đã được sử dụng.");
     }
     //5. chi gan cac truong co trong body
     for (const k of ["fullName", "phone", "email", "status"]) {
@@ -155,6 +155,10 @@ router.put("/:userId/roles/:roleId", requirePermission("roles:assign"), loadUser
     const missing = missingPermissions(req.role.permissions, req.permissions);
     if (missing.length)
         return fail(res, 403, "PRIVILEGE_ESCALATION", `Không thể gán role '${req.role.code}' vì bạn không có quyền: ${missing.join(", ")}.`);
+    if (String(req.target._id) === String(req.user._id))
+        return fail(res, 403, "SELF_ACTION_FORBIDDEN", "Bạn không thể tự gán vai trò cho chính mình.");
+    if (req.target.status === "locked")
+        return fail(res, 409, "USER_LOCKED", "Không thể gán vai trò cho tài khoản đang bị khóa.");
     await User.updateOne({ _id: req.target._id }, {
         $addToSet: {
             roles: req.role._id
@@ -162,16 +166,16 @@ router.put("/:userId/roles/:roleId", requirePermission("roles:assign"), loadUser
     }); // không tạo bản trùng
     res.status(204).end();
 });
-router.delete("/:userId/roles/:roleId", requirePermission("roles:assign"), loadUser, loadRole, async (req, res) => { /* 2.7 */ 
+router.delete("/:userId/roles/:roleId", requirePermission("roles:assign"), loadUser, loadRole, async (req, res) => { /* 2.7 */
     //1. chan tu go
-    if(String(req.target._id) === String(req.user._id)) return fail(res, 403, "SELF_ACTION_FORBIDDEN", "Bạn không thể tự gỡ role chính mình");
+    if (String(req.target._id) === String(req.user._id)) return fail(res, 403, "SELF_ACTION_FORBIDDEN", "Bạn không thể tự gỡ role chính mình");
     //2. chong leo thang
     const missing = missingPermissions(req.role.permissions, req.permissions);
     if (missing.length)
         return fail(res, 403, "PRIVILEGE_ESCALATION", `Không thể gỡ role '${req.role.code}' vì bạn không có quyền: ${missing.join(", ")}.`);
     //3. chan tu go super-admin cuoi cung
-    if(req.role.code === "super-admin" && (await isLastSuperAdmin(req.target))) return fail(res, 409, "LAST_SUPER_ADMIN", "Không thể gỡ role super-admin khỏi tài khoản super-admin cuối cùng.");
-    await User.updateOne({_id: req.target._id}, {
+    if (req.role.code === "super-admin" && (await isLastSuperAdmin(req.target))) return fail(res, 409, "LAST_SUPER_ADMIN", "Không thể gỡ role super-admin khỏi tài khoản super-admin cuối cùng.");
+    await User.updateOne({ _id: req.target._id }, {
         $pull: { roles: req.role._id }
     })
     res.status(204).end();
