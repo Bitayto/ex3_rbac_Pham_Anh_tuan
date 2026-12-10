@@ -183,6 +183,17 @@
             font-weight: 600;
         }
 
+        .badge.system {
+            background: #fff3e0;
+            color: #e65100;
+        }
+
+        .badge.suspended {
+            background: #fff8e1;
+            color: #ef6c00;
+            border: 1px solid #ffe082;
+        }
+
         .pagination {
             display: flex;
             justify-content: space-between;
@@ -435,6 +446,8 @@
             const [roles, setRoles] = useState([]);
             const [editing, setEditing] = useState(undefined); // undefined: đóng, null: thêm mới, object: sửa
             const [assigning, setAssigning] = useState(null);
+            const [suspending, setSuspending] = useState(null);
+            const [viewingHistory, setViewingHistory] = useState(null);
             const handleError = useCallback((err) => {
                 notify("error", err.message);
                 if (err.status === 403) reloadMe(); // quyền có thể vừa bị thay đổi -> đồng bộ giao diện
@@ -510,7 +523,8 @@
                         )}
                     </div>
                     <UserTable users={users} me={me} offset={(meta.page - 1) * meta.limit}
-                        onEdit={setEditing} onAssign={setAssigning} onToggleLock={toggleLock} onDelete={deleteUser} />
+                        onEdit={setEditing} onAssign={setAssigning} onToggleLock={toggleLock} onDelete={deleteUser}
+                        onSuspend={setSuspending} onHistory={setViewingHistory} />
                     <Pagination meta={meta} limit={limit} onPageChange={setPage} onLimitChange={changeFilter(setLimit)} />
                     {editing !== undefined && (
                         <UserModal user={editing} roles={roles} me={me} notify={notify}
@@ -519,6 +533,14 @@
                     {assigning && (
                         <RoleAssignModal user={assigning} roles={roles} me={me} notify={notify}
                             onClose={() => setAssigning(null)} onSaved={() => { setAssigning(null); fetchUsers(); }} />
+                    )}
+                    {suspending && (
+                        <SuspendModal user={suspending} notify={notify}
+                            onClose={() => setSuspending(null)} onSaved={() => { setSuspending(null); fetchUsers(); }} />
+                    )}
+                    {viewingHistory && (
+                        <SuspensionHistoryModal user={viewingHistory} notify={notify}
+                            onClose={() => setViewingHistory(null)} />
                     )}
                 </div>
             );
@@ -534,8 +556,7 @@
         }
 
 
-        function UserTable({ users, me, offset, onEdit, onAssign, onToggleLock, onDelete
-        }) {
+        function UserTable({ users, me, offset, onEdit, onAssign, onToggleLock, onDelete, onSuspend, onHistory }) {
             return (
                 <table>
                     <thead>
@@ -546,16 +567,36 @@
                             <tr><td colSpan="6" style={{ textAlign: "center" }}>Không có dữ liệu</td></tr>
                         ) : users.map((u, i) => {
                             const isSelf = sameId(u.id, me.id);
+                            const susp = u.activeSuspension;
                             return (
                                 <tr key={u.id}>
                                     <td>{offset + i + 1}</td>
                                     <td>{u.fullName}{isSelf && " (bạn)"}</td>
                                     <td>{u.email}</td>
                                     <td>{u.roles.map((r) => <span key={r.id} className="badge">{r.name}</span>)}</td>
-                                    <td><span className={`badge ${u.status}`}>{u.status === "locked" ? "Đã khóa" : "Hoạt động"}</span></td>
+                                    <td>
+                                        {susp ? (
+                                            <div>
+                                                <span className="badge suspended">Tạm đình chỉ</span>
+                                                <div className="muted" style={{ fontSize: 11 }}>
+                                                    Đến: {new Date(susp.endAt).toLocaleString("vi-VN")}
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <span className={`badge ${u.status}`}>{u.status === "locked" ? "Đã khóa" : "Hoạt động"}</span>
+                                        )}
+                                    </td>
                                     <td>
                                         {can(me, "users:update") && <button onClick={() => onEdit(u)}>Sửa</button>}
                                         {can(me, "roles:assign") && can(me, "roles:read") && <button onClick={() => onAssign(u)}>Vai trò</button>}
+                                        {can(me, "users:suspend") && (
+                                            <button disabled={isSelf} onClick={() => onSuspend(u)}>
+                                                {susp ? "Gỡ đình chỉ" : "Đình chỉ"}
+                                            </button>
+                                        )}
+                                        {can(me, "users:read") && (
+                                            <button onClick={() => onHistory(u)}>Lịch sử ĐC</button>
+                                        )}
                                         {can(me, "users:update") && (
                                             <button disabled={isSelf} onClick={() => onToggleLock(u)}>{u.status === "locked" ? "Mở khóa" : "Khóa"}</button>
                                         )}
@@ -567,6 +608,175 @@
                         })}
                     </tbody>
                 </table>
+            );
+        }
+
+        function SuspendModal({ user, notify, onClose, onSaved }) {
+            const active = user.activeSuspension;
+            const toLocalInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+            const [startAt, setStartAt] = useState(toLocalInput(new Date()));
+            const [endAt, setEndAt] = useState(toLocalInput(new Date(Date.now() + 60 * 60 * 1000)));
+            const [reason, setReason] = useState("");
+            const [liftReason, setLiftReason] = useState("");
+            const [error, setError] = useState("");
+            const [saving, setSaving] = useState(false);
+
+            const handleSuspend = async () => {
+                if (reason.trim().length < 3) return setError("Lý do tạm đình chỉ bắt buộc (tối thiểu 3 ký tự).");
+                if (!endAt) return setError("Vui lòng chọn thời điểm kết thúc.");
+                setSaving(true);
+                setError("");
+                try {
+                    await api.post(`/users/${user.id}/suspensions`, {
+                        startAt: new Date(startAt).toISOString(),
+                        endAt: new Date(endAt).toISOString(),
+                        reason: reason.trim(),
+                    });
+                    notify("success", `Đã tạm đình chỉ tài khoản "${user.fullName}".`);
+                    onSaved();
+                } catch (err) {
+                    setError(err.details?.[0]?.message || err.message);
+                } finally {
+                    setSaving(false);
+                }
+            };
+
+            const handleLift = async () => {
+                setSaving(true);
+                setError("");
+                try {
+                    await api.patch(`/users/${user.id}/suspensions/current/lift`, {
+                        ...(liftReason.trim() ? { liftReason: liftReason.trim() } : {}),
+                    });
+                    notify("success", `Đã kết thúc đình chỉ sớm cho "${user.fullName}".`);
+                    onSaved();
+                } catch (err) {
+                    setError(err.message);
+                } finally {
+                    setSaving(false);
+                }
+            };
+
+            return (
+                <div className="modal-overlay" onClick={onClose}>
+                    <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+                        <div className="header" style={{ marginBottom: 8 }}>
+                            <h3>{active ? `Kết thúc đình chỉ sớm: ${user.fullName}` : `Tạm đình chỉ: ${user.fullName}`}</h3>
+                            <button type="button" onClick={onClose}>✕</button>
+                        </div>
+
+                        {active ? (
+                            <>
+                                <p><b>Bắt đầu:</b> {new Date(active.startAt).toLocaleString("vi-VN")}</p>
+                                <p><b>Kết thúc dự kiến:</b> {new Date(active.endAt).toLocaleString("vi-VN")}</p>
+                                <p><b>Lý do đình chỉ:</b> {active.reason}</p>
+                                <label>Lý do kết thúc sớm (tùy chọn)</label>
+                                <input
+                                    placeholder="Ví dụ: Đã xác minh giải trình..."
+                                    value={liftReason}
+                                    onChange={(e) => setLiftReason(e.target.value)}
+                                />
+                                {error && <p className="error">{error}</p>}
+                                <div className="modal-actions">
+                                    <button type="button" className="primary" disabled={saving} onClick={handleLift}>
+                                        {saving ? "Đang xử lý..." : "Kết thúc đình chỉ ngay"}
+                                    </button>
+                                    <button type="button" onClick={onClose}>Đóng</button>
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <label>Thời điểm bắt đầu *</label>
+                                <input type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
+
+                                <label>Thời điểm kết thúc *</label>
+                                <input type="datetime-local" value={endAt} onChange={(e) => setEndAt(e.target.value)} />
+
+                                <label>Lý do tạm đình chỉ *</label>
+                                <input
+                                    placeholder="Nhập lý do bắt buộc..."
+                                    value={reason}
+                                    onChange={(e) => setReason(e.target.value)}
+                                />
+                                {error && <p className="error">{error}</p>}
+                                <div className="modal-actions">
+                                    <button type="button" className="danger" disabled={saving} onClick={handleSuspend}>
+                                        {saving ? "Đang lưu..." : "Xác nhận đình chỉ"}
+                                    </button>
+                                    <button type="button" onClick={onClose}>Hủy</button>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        function SuspensionHistoryModal({ user, notify, onClose }) {
+            const [items, setItems] = useState([]);
+            const [loading, setLoading] = useState(true);
+
+            useEffect(() => {
+                (async () => {
+                    try {
+                        const { data } = await api.get(`/users/${user.id}/suspensions`);
+                        setItems(data.data);
+                    } catch (err) {
+                        notify("error", err.message);
+                    } finally {
+                        setLoading(false);
+                    }
+                })();
+            }, [user.id, notify]);
+
+            const stateLabel = {
+                active: <span className="badge suspended">Đang hiệu lực</span>,
+                lifted: <span className="badge active">Kết thúc sớm</span>,
+                expired: <span className="badge">Đã hết hạn</span>,
+                scheduled: <span className="badge system">Chờ hiệu lực</span>,
+            };
+
+            return (
+                <div className="modal-overlay" onClick={onClose}>
+                    <div className="modal-content" style={{ width: 640 }} onClick={(e) => e.stopPropagation()}>
+                        <div className="header" style={{ marginBottom: 8 }}>
+                            <h3>Lịch sử đình chỉ: {user.fullName}</h3>
+                            <button type="button" onClick={onClose}>✕</button>
+                        </div>
+                        {loading ? (
+                            <p>Đang tải lịch sử...</p>
+                        ) : items.length === 0 ? (
+                            <p className="muted">Tài khoản này chưa có lịch sử tạm đình chỉ nào.</p>
+                        ) : (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                                {items.map((s) => (
+                                    <div key={s.id} style={{ border: "1px solid #e0e0e0", borderRadius: 6, padding: 10, fontSize: 13 }}>
+                                        <div className="header" style={{ marginBottom: 4 }}>
+                                            {stateLabel[s.state] || s.state}
+                                            <span className="muted">
+                                                {new Date(s.startAt).toLocaleString("vi-VN")} → {new Date(s.endAt).toLocaleString("vi-VN")}
+                                            </span>
+                                        </div>
+                                        <div><b>Lý do:</b> {s.reason}</div>
+                                        <div className="muted">
+                                            Người đình chỉ: {s.suspendedBy ? `${s.suspendedBy.fullName} (${s.suspendedBy.email})` : "N/A"}
+                                        </div>
+                                        {s.liftedAt && (
+                                            <div className="muted" style={{ marginTop: 4, color: "#2e7d32" }}>
+                                                Kết thúc sớm lúc {new Date(s.liftedAt).toLocaleString("vi-VN")} bởi{" "}
+                                                {s.liftedBy ? `${s.liftedBy.fullName} (${s.liftedBy.email})` : "N/A"}
+                                                {s.liftReason ? ` — Lý do: ${s.liftReason}` : ""}
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        <div className="modal-actions">
+                            <button type="button" onClick={onClose}>Đóng</button>
+                        </div>
+                    </div>
+                </div>
             );
         }
 
