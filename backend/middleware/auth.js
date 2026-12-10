@@ -14,8 +14,18 @@ async function authenticate(req, res, next) {
             : fail(res, 401, "INVALID_TOKEN", "Access token không hợp lệ.");
     }
     const user = await User.findById(payload.sub).populate("roles");
-    if (!user || user.status !== "active") return fail(res, 401, "INVALID_TOKEN", "Phiên đăng nhập không còn hiệu lực.");
+    if (!user || user.status !== "active")
+        return fail(res, 401, "INVALID_TOKEN", "Phiên đăng nhập không còn hiệu lực.");
 
+    const activeSuspension = user.getActiveSuspension();
+    if (activeSuspension) {
+        return fail(
+            res,
+            401,
+            "ACCOUNT_SUSPENDED",
+            `Tài khoản đang bị tạm đình chỉ đến ${activeSuspension.endAt.toISOString()}.`
+        );
+    }
     // Quyền hiệu lực = HỢP các permission của mọi role, tra lại ở MỖI request (BR- 07)
 
     req.user = user;

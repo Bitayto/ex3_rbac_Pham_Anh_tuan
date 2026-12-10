@@ -48,12 +48,21 @@ const pageMeta = (page, limit, totalItems) => ({
 // ---- Biểu diễn tài nguyên: CHỈ chọn trường được phép trả ra ----
 const roleSummary = (r) => ({ id: String(r._id), code: r.code, name: r.name });
 function userView(u) {
+    const activeSuspension = typeof u.getActiveSuspension === "function" ? u.getActiveSuspension() : null;
     return {
         id: String(u._id),
         email: u.email,
         fullName: u.fullName,
         phone: u.phone,
         status: u.status,
+        activeSuspension: activeSuspension
+            ? {
+                  id: String(activeSuspension._id),
+                  startAt: activeSuspension.startAt,
+                  endAt: activeSuspension.endAt,
+                  reason: activeSuspension.reason,
+              }
+            : null,
         roles: (u.roles || []).filter((r) => r && r.code).map(roleSummary),
         lastLoginAt: u.lastLoginAt,
         createdAt: u.createdAt,

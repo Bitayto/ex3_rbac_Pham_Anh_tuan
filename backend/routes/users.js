@@ -177,6 +177,150 @@ router.delete("/:userId/roles/:roleId", requirePermission("roles:assign"), loadU
     res.status(204).end();
 });
 
+// --- 1. POST /users/:userId/suspensions — Tạo lệnh tạm đình chỉ ---
+router.post("/:userId/suspensions", requirePermission("users:suspend"), loadUser, async (req, res) => {
+    const body = req.body || {};
+    const details = notAllowedFields(body, ["startAt", "endAt", "reason"]);
 
+    const now = new Date();
+    const startAt = body.startAt ? new Date(body.startAt) : now;
+    const endAt = body.endAt ? new Date(body.endAt) : null;
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+
+    if (!reason || reason.length < 3) {
+        details.push(detail("reason", "REQUIRED", "Lý do tạm đình chỉ là bắt buộc (tối thiểu 3 ký tự)."));
+    }
+    if (Number.isNaN(startAt.getTime())) {
+        details.push(detail("startAt", "INVALID_VALUE", "Thời điểm bắt đầu không hợp lệ."));
+    }
+    if (!endAt || Number.isNaN(endAt.getTime())) {
+        details.push(detail("endAt", "REQUIRED", "Thời điểm kết thúc là bắt buộc và phải đúng định dạng ISO Date."));
+    } else if (!Number.isNaN(startAt.getTime()) && endAt <= startAt) {
+        details.push(detail("endAt", "INVALID_RANGE", "Thời điểm kết thúc phải sau thời điểm bắt đầu."));
+    } else if (endAt <= now) {
+        details.push(detail("endAt", "INVALID_RANGE", "Thời điểm kết thúc phải ở trong tương lai."));
+    }
+
+    if (details.length) {
+        return fail(res, 400, "VALIDATION_ERROR", "Dữ liệu tạm đình chỉ không hợp lệ.", details);
+    }
+
+    // Chống tự đình chỉ & bảo vệ super-admin cuối cùng
+    if (String(req.target._id) === String(req.user._id)) {
+        return fail(res, 403, "SELF_ACTION_FORBIDDEN", "Bạn không thể tự tạm đình chỉ chính mình.");
+    }
+    if (await isLastSuperAdmin(req.target)) {
+        return fail(res, 409, "LAST_SUPER_ADMIN", "Không thể tạm đình chỉ tài khoản super-admin cuối cùng.");
+    }
+
+    // Kiểm tra xem có lệnh đình chỉ nào đang hiệu lực hoặc sắp có hiệu lực chưa kết thúc không
+    const hasOngoing = (req.target.suspensions || []).some((s) => !s.liftedAt && s.endAt > now);
+    if (hasOngoing) {
+        return fail(res, 409, "ALREADY_SUSPENDED", "Người dùng này đang có lệnh tạm đình chỉ chưa kết thúc.");
+    }
+
+    req.target.suspensions.push({
+        startAt,
+        endAt,
+        reason,
+        suspendedBy: req.user._id,
+    });
+    await req.target.save();
+
+    const created = req.target.suspensions[req.target.suspensions.length - 1];
+    res.status(201).json({
+        id: String(created._id),
+        userId: String(req.target._id),
+        startAt: created.startAt,
+        endAt: created.endAt,
+        reason: created.reason,
+        suspendedBy: {
+            id: String(req.user._id),
+            fullName: req.user.fullName,
+            email: req.user.email,
+        },
+        liftedAt: null,
+        liftedBy: null,
+    });
+});
+
+// --- 2. PATCH /users/:userId/suspensions/current/lift — Kết thúc đình chỉ sớm ---
+router.patch("/:userId/suspensions/current/lift", requirePermission("users:suspend"), loadUser, async (req, res) => {
+    const body = req.body || {};
+    const details = notAllowedFields(body, ["liftReason"]);
+    if (details.length) {
+        return fail(res, 400, "VALIDATION_ERROR", "Dữ liệu đầu vào không hợp lệ.", details);
+    }
+
+    const now = new Date();
+    // Tìm bản ghi đang hiệu lực hoặc đã lên lịch nhưng chưa hết hạn và chưa bị gỡ
+    const current = (req.target.suspensions || []).find((s) => !s.liftedAt && s.endAt > now);
+    if (!current) {
+        return fail(res, 409, "NOT_SUSPENDED", "Người dùng hiện không ở trạng thái tạm đình chỉ.");
+    }
+
+    current.liftedAt = now;
+    current.liftedBy = req.user._id;
+    if (typeof body.liftReason === "string" && body.liftReason.trim()) {
+        current.liftReason = body.liftReason.trim();
+    }
+
+    await req.target.save();
+
+    res.json({
+        id: String(current._id),
+        userId: String(req.target._id),
+        startAt: current.startAt,
+        endAt: current.endAt,
+        reason: current.reason,
+        liftedAt: current.liftedAt,
+        liftedBy: {
+            id: String(req.user._id),
+            fullName: req.user.fullName,
+            email: req.user.email,
+        },
+        liftReason: current.liftReason,
+    });
+});
+
+// --- 3. GET /users/:userId/suspensions — Xem lịch sử các lần đình chỉ ---
+router.get("/:userId/suspensions", requirePermission("users:read"), loadUser, async (req, res) => {
+    await req.target.populate([
+        { path: "suspensions.suspendedBy", select: "fullName email" },
+        { path: "suspensions.liftedBy", select: "fullName email" },
+    ]);
+
+    const now = new Date();
+    const history = [...(req.target.suspensions || [])]
+        .sort((a, b) => b.startAt - a.startAt)
+        .map((s) => {
+            let state = "expired"; // Đã hết hạn tự nhiên
+            if (s.liftedAt) state = "lifted"; // Đã kết thúc sớm
+            else if (s.startAt <= now && s.endAt > now) state = "active"; // Đang bị đình chỉ
+            else if (s.startAt > now) state = "scheduled"; // Đã lên lịch
+
+            return {
+                id: String(s._id),
+                state,
+                startAt: s.startAt,
+                endAt: s.endAt,
+                reason: s.reason,
+                suspendedBy: s.suspendedBy
+                    ? { id: String(s.suspendedBy._id), fullName: s.suspendedBy.fullName, email: s.suspendedBy.email }
+                    : null,
+                liftedAt: s.liftedAt,
+                liftedBy: s.liftedBy
+                    ? { id: String(s.liftedBy._id), fullName: s.liftedBy.fullName, email: s.liftedBy.email }
+                    : null,
+                liftReason: s.liftReason,
+                createdAt: s.createdAt,
+            };
+        });
+
+    res.json({
+        data: history,
+        meta: { totalItems: history.length },
+    });
+});
 
 module.exports = router;

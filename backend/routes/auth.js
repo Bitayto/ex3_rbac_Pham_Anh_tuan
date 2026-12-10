@@ -18,7 +18,21 @@ router.post("/auth/tokens", async (req, res) => {
     const ok = user && (await bcrypt.compare(String(password), user.passwordHash));
     if (!ok) return fail(res, 401, "INVALID_CREDENTIALS", "Email hoặc mật khẩu không đúng.");
     // TODO: tài khoản locked -> 403 ACCOUNT_LOCKED
-    if(user.status === "locked") return fail(res, 403, "ACCOUNT_LOCKED", "Tài khoản của bạn đã bị khóa bởi admin")
+    if (user.status === "locked") return fail(res, 403, "ACCOUNT_LOCKED", "Tài khoản của bạn đã bị khóa bởi admin")
+
+    const activeSuspension = user.getActiveSuspension();
+    if (activeSuspension) {
+        return fail(
+            res,
+            403,
+            "ACCOUNT_SUSPENDED",
+            `Tài khoản đang bị tạm đình chỉ đến ${activeSuspension.endAt.toISOString()}. Lý do: ${activeSuspension.reason}`,
+            [
+                detail("startAt", "SUSPENDED", activeSuspension.startAt.toISOString()),
+                detail("endAt", "SUSPENDED", activeSuspension.endAt.toISOString()),
+            ]
+        );
+    }
     user.lastLoginAt = new Date();
     await user.save();
     const accessToken = jwt.sign({ sub: String(user._id) }, process.env.JWT_SECRET,

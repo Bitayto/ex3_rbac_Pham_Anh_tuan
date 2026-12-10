@@ -11,6 +11,7 @@ const PERMISSIONS = [
     ["users:create", "Tạo người dùng"],
     ["users:update", "Sửa thông tin, khóa/mở khóa người dùng"],
     ["users:delete", "Xóa người dùng"],
+    ["users:suspend", "Tạm đình chỉ và gỡ đình chỉ người dùng"], // <-- THÊM MỚI
     ["roles:read", "Xem role và quyền của role"],
     ["roles:create", "Tạo role"],
     ["roles:update", "Sửa role, thay bộ quyền của role"],
@@ -22,36 +23,43 @@ const PERMISSIONS = [
 const ROLES = [
     { code: "super-admin", name: "Quản trị viên tối cao", isSystem: true, permissions: PERMISSIONS.map((p) => p.code) },
     // TODO: user-manager, auditor, member theo ma trận ở mục II.1.5
-    {code: "user-manager", name: "quản lý người dùng", isSystem: true, permissions: [
-        "users:read",
-        "users:create",
-        "users:update",
-        "roles:assign",
-        "roles:read",
-        "permissions:read",
-    ]},
-    {code: "auditor", name: "Kiểm toán viên", isSystem: true, permissions: [
-        "users:read",
-        "roles:read",
-        "permissions:read"
-    ]},
-    {code: "member", name: "Thành viên", isSystem: true, permissions: []},
-    {code: "hr-staff", name: "Nhân sự", isSystem: false, permissions: [
-        "users:read", 
-        "users:create", 
-        "users:update", 
-        "roles:read", 
-        "roles:assign", 
-        "permissions:read"
-    ]}
+    {
+        code: "user-manager", name: "quản lý người dùng", isSystem: true, permissions: [
+            "users:read",
+            "users:create",
+            "users:update",
+            "roles:assign",
+            "roles:read",
+            "permissions:read",
+            "users:suspend"
+        ]
+    },
+    {
+        code: "auditor", name: "Kiểm toán viên", isSystem: true, permissions: [
+            "users:read",
+            "roles:read",
+            "permissions:read"
+        ]
+    },
+    { code: "member", name: "Thành viên", isSystem: true, permissions: [] },
+    {
+        code: "hr-staff", name: "Nhân sự", isSystem: false, permissions: [
+            "users:read",
+            "users:create",
+            "users:update",
+            "roles:read",
+            "roles:assign",
+            "permissions:read"
+        ]
+    }
 ];
 // TODO: dữ liệu THẬT theo yêu cầu "Dữ liệu tối thiểu" (mục 1.11)
 const USERS = [
     { email: "tuan.pa2416637@sis.hust.edu.vn", fullName: "Phạm Anh Tuấn", phone: "+84345868404", password: "Admin@2026", roles: ["super-admin"] },
-    {email: "huy.vx2416518@sis.hust.edu.vn", fullName: "Vũ Xuân Huy", phone: "+84123456789", password: "Admin@2026", roles: ["user-manager"]},
-    {email: "thinh.tq2416617@sis.hust.edu.vn", fullName: "Tô Quang Thịnh", phone: "+84987654321", password: "Admin@2026", roles: ["auditor"]},
-    {email: "duong.nh235310@sis.hust.edu.vn", fullName: "Nguyễn Hoàng Dương", phone: "+84123000666", password: "Member@2026", roles: ["member"]},
-    {email: "tien.kv2416618@sis.hust.edu.vn", fullName: "Kim Việt Tiến", phone: "+84363636360", password: "Member@2026", roles: ["hr-staff"]},
+    { email: "huy.vx2416518@sis.hust.edu.vn", fullName: "Vũ Xuân Huy", phone: "+84123456789", password: "Admin@2026", roles: ["user-manager"] },
+    { email: "thinh.tq2416617@sis.hust.edu.vn", fullName: "Tô Quang Thịnh", phone: "+84987654321", password: "Admin@2026", roles: ["auditor"] },
+    { email: "duong.nh235310@sis.hust.edu.vn", fullName: "Nguyễn Hoàng Dương", phone: "+84123000666", password: "Member@2026", roles: ["member"] },
+    { email: "tien.kv2416618@sis.hust.edu.vn", fullName: "Kim Việt Tiến", phone: "+84363636360", password: "Member@2026", roles: ["hr-staff"] },
 ];
 
 (async () => {
